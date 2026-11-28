@@ -22,11 +22,14 @@ export interface PenPreset {
 
 export type PaperSize = 'A4' | 'A3';
 
+export type PaperOrientation = 'landscape' | 'portrait';
+
 export interface Settings {
   tabletPreset: TabletPreset;
   paperSize: PaperSize;
-  canvasWidthMm: number; // e.g. 29700 for A4, 42000 for A3
-  canvasHeightMm: number; // e.g. 21000 for A4, 29700 for A3
+  paperOrientation: PaperOrientation;
+  canvasWidthMm: number; // e.g. 29700 for A4 landscape, 21000 for A4 portrait
+  canvasHeightMm: number; // e.g. 21000 for A4 landscape, 29700 for A4 portrait
   scale: number; // e.g. 100 for 1:100, 50 for 1:50
   gridModuleMm: number; // default 910 (尺モジュール) or 1000 (メーターモジュール)
   subDivisions: number; // e.g. 2 -> 455mm or 500mm
@@ -135,6 +138,7 @@ export interface DrawingPage {
   id: string;
   name: string;
   paperSize: PaperSize;
+  paperOrientation?: PaperOrientation;
   canvasWidthMm: number;
   canvasHeightMm: number;
   cadElements: CADElement[];

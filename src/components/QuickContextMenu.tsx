@@ -10,6 +10,8 @@ import {
     MousePointer,
     RotateCw,
     FlipHorizontal,
+    Undo2,
+    Redo2,
     X,
     Eraser,
     Highlighter,
@@ -25,6 +27,11 @@ export interface QuickMenuProps {
     isOpen: boolean;
     position: { x: number; y: number };
     onClose: () => void;
+    // History (Undo / Redo)
+    canUndo?: boolean;
+    canRedo?: boolean;
+    onUndo?: () => void;
+    onRedo?: () => void;
     // Layer
     activeLayer: LayerType;
     onSelectLayer: (layer: LayerType) => void;
@@ -76,6 +83,10 @@ export const QuickContextMenu: React.FC<QuickMenuProps> = ({
     isOpen,
     position,
     onClose,
+    canUndo = false,
+    canRedo = false,
+    onUndo,
+    onRedo,
     activeLayer,
     onSelectLayer,
     activeCadTool,
@@ -130,10 +141,10 @@ export const QuickContextMenu: React.FC<QuickMenuProps> = ({
     if (!isOpen) return null;
 
     // Boundary constraints: ensure menu doesn't overflow screen
-    const menuWidth = 370;
-    const menuHeight = 520;
-    const left = Math.min(Math.max(12, position.x - menuWidth / 2), window.innerWidth - menuWidth - 12);
-    const top = Math.min(Math.max(12, position.y - 20), window.innerHeight - menuHeight - 12);
+    const menuWidth = Math.min(380, window.innerWidth - 24);
+    const menuHeight = Math.min(580, window.innerHeight - 24);
+    const left = Math.min(Math.max(12, position.x - menuWidth / 2), Math.max(12, window.innerWidth - menuWidth - 12));
+    const top = Math.min(Math.max(12, position.y - 20), Math.max(12, window.innerHeight - menuHeight - 12));
 
     const commonFixtures = FIXTURE_LIBRARY.filter((f) => COMMON_FIXTURE_IDS.includes(f.id));
 
@@ -183,6 +194,34 @@ export const QuickContextMenu: React.FC<QuickMenuProps> = ({
                         aria-label="Close"
                     >
                         <X size={18} />
+                    </button>
+                </div>
+
+                {/* Quick History Bar (Undo / Redo) right at top near pointer for instant tap */}
+                <div className="quick-history-bar">
+                    <button
+                        className="quick-history-btn undo"
+                        disabled={!canUndo}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onUndo?.();
+                        }}
+                        title="直前の操作を取り消す (元に戻す)"
+                    >
+                        <Undo2 size={18} />
+                        <span>元に戻す</span>
+                    </button>
+                    <button
+                        className="quick-history-btn redo"
+                        disabled={!canRedo}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onRedo?.();
+                        }}
+                        title="取り消した操作をやり直す"
+                    >
+                        <Redo2 size={18} />
+                        <span>やり直し</span>
                     </button>
                 </div>
 

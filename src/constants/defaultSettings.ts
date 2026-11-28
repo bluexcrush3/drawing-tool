@@ -1,4 +1,4 @@
-import type { PenPreset, Settings, TabletPreset, PaperSize } from '../types/drawing';
+import type { PenPreset, Settings, TabletPreset, PaperSize, PaperOrientation } from '../types/drawing';
 
 export interface TabletPresetInfo {
     id: TabletPreset;
@@ -154,9 +154,21 @@ export const PAPER_PRESETS: Record<PaperSize, PaperPresetInfo> = {
     },
 };
 
+export function getPaperDimensions(
+    paperSize: PaperSize,
+    orientation: PaperOrientation = 'landscape'
+): { widthMm: number; heightMm: number } {
+    const info = PAPER_PRESETS[paperSize];
+    if (orientation === 'portrait') {
+        return { widthMm: info.sheetHeightMm, heightMm: info.sheetWidthMm };
+    }
+    return { widthMm: info.sheetWidthMm, heightMm: info.sheetHeightMm };
+}
+
 export const DEFAULT_SETTINGS: Settings = {
     tabletPreset: 'fullscreen',
     paperSize: 'A4',
+    paperOrientation: 'landscape',
     canvasWidthMm: 29700, // A4 standard: 29.7m x 21.0m @ 1:100
     canvasHeightMm: 21000,
     scale: 100, // 1:100 standard architectural scale

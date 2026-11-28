@@ -1,7 +1,12 @@
 import React from 'react';
 import { X, Sliders, Monitor, Grid, Ruler, PenTool, Check, RotateCcw, FileText } from 'lucide-react';
-import type { PenPreset, Settings, TabletPreset, PaperSize } from '../types/drawing';
-import { TABLET_PRESETS, DEFAULT_SETTINGS, DEFAULT_PEN_PRESETS, PAPER_PRESETS } from '../constants/defaultSettings';
+import type { PenPreset, Settings, TabletPreset, PaperSize, PaperOrientation } from '../types/drawing';
+import {
+    TABLET_PRESETS,
+    DEFAULT_SETTINGS,
+    DEFAULT_PEN_PRESETS,
+    getPaperDimensions,
+} from '../constants/defaultSettings';
 
 interface SettingsModalProps {
     isOpen: boolean;
@@ -10,6 +15,8 @@ interface SettingsModalProps {
     setSettings: React.Dispatch<React.SetStateAction<Settings>>;
     penPresets: PenPreset[];
     setPenPresets: React.Dispatch<React.SetStateAction<PenPreset[]>>;
+    onSelectPaperSize?: (size: PaperSize) => void;
+    onSelectPaperOrientation?: (orientation: PaperOrientation) => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -19,16 +26,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setSettings,
     penPresets,
     setPenPresets,
+    onSelectPaperSize,
+    onSelectPaperOrientation,
 }) => {
     if (!isOpen) return null;
 
     const handlePaperSizeChange = (paperSize: PaperSize) => {
-        const info = PAPER_PRESETS[paperSize];
+        if (onSelectPaperSize) {
+            onSelectPaperSize(paperSize);
+            return;
+        }
+        const dims = getPaperDimensions(paperSize, settings.paperOrientation);
         setSettings((prev) => ({
             ...prev,
             paperSize,
-            canvasWidthMm: info.sheetWidthMm,
-            canvasHeightMm: info.sheetHeightMm,
+            canvasWidthMm: dims.widthMm,
+            canvasHeightMm: dims.heightMm,
+        }));
+    };
+
+    const handlePaperOrientationChange = (paperOrientation: PaperOrientation) => {
+        if (onSelectPaperOrientation) {
+            onSelectPaperOrientation(paperOrientation);
+            return;
+        }
+        const dims = getPaperDimensions(settings.paperSize, paperOrientation);
+        setSettings((prev) => ({
+            ...prev,
+            paperOrientation,
+            canvasWidthMm: dims.widthMm,
+            canvasHeightMm: dims.heightMm,
         }));
     };
 
@@ -84,16 +111,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 {/* Modal Body */}
                 <div className="modal-body">
-                    {/* SECTION: 用紙サイズ選択 (A4 / A3) */}
+                    {/* SECTION: 用紙サイズ・向き選択 (A4 / A3 × 横 / 縦) */}
                     <div className="settings-section">
                         <div className="section-head">
                             <FileText size={18} />
-                            <h3>図面用紙サイズ (規格選択)</h3>
+                            <h3>図面用紙サイズ・向き (規格選択)</h3>
                         </div>
                         <div className="preset-radio-grid">
                             {(['A4', 'A3'] as PaperSize[]).map((key) => {
-                                const info = PAPER_PRESETS[key];
+                                const dims = getPaperDimensions(key, settings.paperOrientation);
                                 const isSelected = settings.paperSize === key;
+                                const orientLabel = settings.paperOrientation === 'portrait' ? '縦' : '横';
                                 return (
                                     <div
                                         key={key}
@@ -101,13 +129,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                         onClick={() => handlePaperSizeChange(key)}
                                     >
                                         <div className="card-top-row">
-                                            <span className="choice-name">{info.name}</span>
+                                            <span className="choice-name">
+                                                {key} {orientLabel}
+                                            </span>
                                             {isSelected && <Check size={16} className="check-mark" />}
                                         </div>
-                                        <span className="choice-desc">{info.description}</span>
+                                        <span className="choice-desc">
+                                            {(dims.widthMm / 1000).toFixed(1)}m × {(dims.heightMm / 1000).toFixed(1)}m
+                                            （縮尺1:{settings.scale}）
+                                        </span>
                                     </div>
                                 );
                             })}
+                        </div>
+                        <div className="form-group" style={{ marginTop: '12px' }}>
+                            <label className="form-label">
+                                用紙の向き（切り替え時に記入済みの図面・下書きも自動で追従回転します）
+                            </label>
+                            <div className="pill-selector">
+                                <button
+                                    className={`pill-choice ${settings.paperOrientation === 'landscape' ? 'active' : ''}`}
+                                    onClick={() => handlePaperOrientationChange('landscape')}
+                                >
+                                    横向き (ランドスケープ)
+                                </button>
+                                <button
+                                    className={`pill-choice ${settings.paperOrientation === 'portrait' ? 'active' : ''}`}
+                                    onClick={() => handlePaperOrientationChange('portrait')}
+                                >
+                                    縦向き (ポートレート)
+                                </button>
+                            </div>
                         </div>
                     </div>
 

@@ -7,7 +7,7 @@ import {
     Check,
     Edit2,
 } from 'lucide-react';
-import type { DrawingPage, PaperSize } from '../types/drawing';
+import type { DrawingPage, PaperOrientation, PaperSize } from '../types/drawing';
 
 interface PageTabBarProps {
     pages: DrawingPage[];
@@ -18,7 +18,9 @@ interface PageTabBarProps {
     onDuplicatePage: (id: string) => void;
     onRenamePage: (id: string, name: string) => void;
     currentPaperSize: PaperSize;
+    currentPaperOrientation: PaperOrientation;
     onSelectPaperSize: (size: PaperSize) => void;
+    onSelectPaperOrientation: (orientation: PaperOrientation) => void;
 }
 
 export const PageTabBar: React.FC<PageTabBarProps> = ({
@@ -30,7 +32,9 @@ export const PageTabBar: React.FC<PageTabBarProps> = ({
     onDuplicatePage,
     onRenamePage,
     currentPaperSize,
+    currentPaperOrientation,
     onSelectPaperSize,
+    onSelectPaperOrientation,
 }) => {
     const [editingPageId, setEditingPageId] = useState<string | null>(null);
     const [editingName, setEditingName] = useState('');
@@ -97,9 +101,12 @@ export const PageTabBar: React.FC<PageTabBarProps> = ({
                                 <span className="tab-title">{p.name}</span>
                             )}
 
-                            {/* Paper Size Tag */}
+                            {/* Paper Size & Orientation Tag */}
                             <span className={`tab-paper-tag ${p.paperSize.toLowerCase()}`}>
                                 {p.paperSize}
+                                {(p.paperOrientation ?? (p.canvasWidthMm >= p.canvasHeightMm ? 'landscape' : 'portrait')) === 'portrait'
+                                    ? '縦'
+                                    : '横'}
                             </span>
 
                             {/* Action icons on active/hover tab */}
@@ -163,25 +170,51 @@ export const PageTabBar: React.FC<PageTabBarProps> = ({
                 </div>
             </div>
 
-            {/* Right: Active Page Paper Size Switcher Toggle */}
+            {/* Right: Active Page Paper Size & Orientation Switcher Toggle */}
             <div className="page-size-controller">
                 <span className="paper-label">現在の用紙:</span>
                 <div className="paper-toggle-pill">
                     <button
                         className={`size-btn ${currentPaperSize === 'A4' ? 'active' : ''}`}
                         onClick={() => onSelectPaperSize('A4')}
-                        title="A4サイズ (29.7m × 21.0m) に切り替え"
+                        title={
+                            currentPaperOrientation === 'portrait'
+                                ? 'A4 縦 (21.0m × 29.7m) に切り替え'
+                                : 'A4 横 (29.7m × 21.0m) に切り替え'
+                        }
                     >
                         {currentPaperSize === 'A4' && <Check size={12} />}
-                        <span>A4 横</span>
+                        <span>A4</span>
                     </button>
                     <button
                         className={`size-btn ${currentPaperSize === 'A3' ? 'active' : ''}`}
                         onClick={() => onSelectPaperSize('A3')}
-                        title="A3サイズ (42.0m × 29.7m) に切り替え"
+                        title={
+                            currentPaperOrientation === 'portrait'
+                                ? 'A3 縦 (29.7m × 42.0m) に切り替え'
+                                : 'A3 横 (42.0m × 29.7m) に切り替え'
+                        }
                     >
                         {currentPaperSize === 'A3' && <Check size={12} />}
-                        <span>A3 横</span>
+                        <span>A3</span>
+                    </button>
+                </div>
+                <div className="paper-toggle-pill orientation-pill">
+                    <button
+                        className={`size-btn ${currentPaperOrientation === 'landscape' ? 'active' : ''}`}
+                        onClick={() => onSelectPaperOrientation('landscape')}
+                        title="横向きに切り替え（記入済みの線や建具も自動で追従します）"
+                    >
+                        <span className="orient-icon orient-landscape" aria-hidden="true" />
+                        <span>横</span>
+                    </button>
+                    <button
+                        className={`size-btn ${currentPaperOrientation === 'portrait' ? 'active' : ''}`}
+                        onClick={() => onSelectPaperOrientation('portrait')}
+                        title="縦向きに切り替え（記入済みの線や建具も自動で追従します）"
+                    >
+                        <span className="orient-icon orient-portrait" aria-hidden="true" />
+                        <span>縦</span>
                     </button>
                 </div>
             </div>

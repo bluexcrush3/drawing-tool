@@ -8,35 +8,55 @@ import type {
     CadToolType,
     LayerState,
     LayerType,
+    PaperOrientation,
     PaperSize,
     PenPreset,
     Point,
     Settings,
     ViewportTransform,
 } from '../types/drawing';
-import { DEFAULT_SETTINGS, DEFAULT_PEN_PRESETS, PAPER_PRESETS } from '../constants/defaultSettings';
+import {
+    DEFAULT_SETTINGS,
+    DEFAULT_PEN_PRESETS,
+    PAPER_PRESETS,
+    getPaperDimensions,
+} from '../constants/defaultSettings';
+import { transformContentForOrientation } from '../utils/transform';
 
 interface HistorySnapshot {
     roughStrokes: HandStroke[];
     cadElements: CADElement[];
+    paperOrientation?: PaperOrientation;
+    canvasWidthMm?: number;
+    canvasHeightMm?: number;
 }
 
 const INITIAL_PAGE_ID = 'page_1';
 
+const resolvePageOrientation = (page: Pick<DrawingPage, 'paperOrientation' | 'canvasWidthMm' | 'canvasHeightMm'>): PaperOrientation => {
+    if (page.paperOrientation) return page.paperOrientation;
+    return page.canvasWidthMm >= page.canvasHeightMm ? 'landscape' : 'portrait';
+};
+
 const createDefaultPage = (
     id = INITIAL_PAGE_ID,
     name = '図面 1 (A4)',
-    paperSize: PaperSize = 'A4'
-): DrawingPage => ({
-    id,
-    name,
-    paperSize,
-    canvasWidthMm: PAPER_PRESETS[paperSize].sheetWidthMm,
-    canvasHeightMm: PAPER_PRESETS[paperSize].sheetHeightMm,
-    cadElements: [],
-    roughStrokes: [],
-    viewport: { panX: 120, panY: 80, zoom: 0.05 },
-});
+    paperSize: PaperSize = 'A4',
+    paperOrientation: PaperOrientation = 'landscape'
+): DrawingPage => {
+    const dims = getPaperDimensions(paperSize, paperOrientation);
+    return {
+        id,
+        name,
+        paperSize,
+        paperOrientation,
+        canvasWidthMm: dims.widthMm,
+        canvasHeightMm: dims.heightMm,
+        cadElements: [],
+        roughStrokes: [],
+        viewport: { panX: 120, panY: 80, zoom: 0.05 },
+    };
+};
 
 export function useDrawingState() {
     // Settings & Project metadata
@@ -118,6 +138,9 @@ export function useDrawingState() {
         historyUndoRef.current.push({
             roughStrokes: [...roughStrokes],
             cadElements: [...cadElements],
+            paperOrientation: settings.paperOrientation,
+            canvasWidthMm: settings.canvasWidthMm,
+            canvasHeightMm: settings.canvasHeightMm,
         });
         if (historyUndoRef.current.length > 50) {
             historyUndoRef.current.shift();
@@ -125,7 +148,44 @@ export function useDrawingState() {
         historyRedoRef.current = [];
         setCanUndo(true);
         setCanRedo(false);
-    }, [roughStrokes, cadElements]);
+    }, [roughStrokes, cadElements, settings.paperOrientation, settings.canvasWidthMm, settings.canvasHeightMm]);
+
+    const applySnapshotLayout = useCallback(
+        (snap: HistorySnapshot, nextCad: CADElement[], nextStrokes: HandStroke[]) => {
+            if (
+                snap.paperOrientation &&
+                snap.canvasWidthMm !== undefined &&
+                snap.canvasHeightMm !== undefined
+            ) {
+                const orient = snap.paperOrientation;
+                const w = snap.canvasWidthMm;
+                const h = snap.canvasHeightMm;
+                setSettings((prev) => ({
+                    ...prev,
+                    paperOrientation: orient,
+                    canvasWidthMm: w,
+                    canvasHeightMm: h,
+                }));
+                setPages((prev) =>
+                    prev.map((p) =>
+                        p.id === activePageId
+                            ? {
+                                  ...p,
+                                  paperOrientation: orient,
+                                  canvasWidthMm: w,
+                                  canvasHeightMm: h,
+                                  cadElements: nextCad,
+                                  roughStrokes: nextStrokes,
+                              }
+                            : p
+                    )
+                );
+            } else {
+                syncCurrentPageData(nextCad, nextStrokes);
+            }
+        },
+        [activePageId, syncCurrentPageData]
+    );
 
     const undo = useCallback(() => {
         if (historyUndoRef.current.length === 0) return;
@@ -133,13 +193,23 @@ export function useDrawingState() {
         historyRedoRef.current.push({
             roughStrokes: [...roughStrokes],
             cadElements: [...cadElements],
+            paperOrientation: settings.paperOrientation,
+            canvasWidthMm: settings.canvasWidthMm,
+            canvasHeightMm: settings.canvasHeightMm,
         });
         setRoughStrokes(previous.roughStrokes);
         setCadElements(previous.cadElements);
-        syncCurrentPageData(previous.cadElements, previous.roughStrokes);
+        applySnapshotLayout(previous, previous.cadElements, previous.roughStrokes);
         setCanUndo(historyUndoRef.current.length > 0);
         setCanRedo(true);
-    }, [roughStrokes, cadElements, syncCurrentPageData]);
+    }, [
+        roughStrokes,
+        cadElements,
+        settings.paperOrientation,
+        settings.canvasWidthMm,
+        settings.canvasHeightMm,
+        applySnapshotLayout,
+    ]);
 
     const redo = useCallback(() => {
         if (historyRedoRef.current.length === 0) return;
@@ -147,13 +217,23 @@ export function useDrawingState() {
         historyUndoRef.current.push({
             roughStrokes: [...roughStrokes],
             cadElements: [...cadElements],
+            paperOrientation: settings.paperOrientation,
+            canvasWidthMm: settings.canvasWidthMm,
+            canvasHeightMm: settings.canvasHeightMm,
         });
         setRoughStrokes(next.roughStrokes);
         setCadElements(next.cadElements);
-        syncCurrentPageData(next.cadElements, next.roughStrokes);
+        applySnapshotLayout(next, next.cadElements, next.roughStrokes);
         setCanUndo(true);
         setCanRedo(historyRedoRef.current.length > 0);
-    }, [roughStrokes, cadElements, syncCurrentPageData]);
+    }, [
+        roughStrokes,
+        cadElements,
+        settings.paperOrientation,
+        settings.canvasWidthMm,
+        settings.canvasHeightMm,
+        applySnapshotLayout,
+    ]);
 
     // Stroke Operations
     const addStroke = useCallback(
@@ -278,6 +358,23 @@ export function useDrawingState() {
         [pushHistory, cadElements, syncCurrentPageData]
     );
 
+    const updateMultipleItems = useCallback(
+        (elements: CADElement[], strokes: HandStroke[], recordHistory = false) => {
+            if (elements.length === 0 && strokes.length === 0) return;
+            if (recordHistory) pushHistory();
+            const cadMap = new Map(elements.map((el) => [el.id, el]));
+            const strokeMap = new Map(strokes.map((s) => [s.id, s]));
+            const nextCad =
+                elements.length > 0 ? cadElements.map((el) => cadMap.get(el.id) || el) : cadElements;
+            const nextRough =
+                strokes.length > 0 ? roughStrokes.map((s) => strokeMap.get(s.id) || s) : roughStrokes;
+            if (elements.length > 0) setCadElements(nextCad);
+            if (strokes.length > 0) setRoughStrokes(nextRough);
+            syncCurrentPageData(nextCad, nextRough);
+        },
+        [cadElements, roughStrokes, pushHistory, syncCurrentPageData]
+    );
+
     const removeMultipleItems = useCallback(
         (cadIds: string[], strokeIds: string[] = []) => {
             if (cadIds.length === 0 && strokeIds.length === 0) return;
@@ -352,10 +449,12 @@ export function useDrawingState() {
             setRoughStrokes(target.roughStrokes);
             setViewport(target.viewport);
 
-            // Sync settings to target page paper size
+            // Sync settings to target page paper size & orientation
+            const targetOrientation = resolvePageOrientation(target);
             setSettings((prev) => ({
                 ...prev,
                 paperSize: target.paperSize,
+                paperOrientation: targetOrientation,
                 canvasWidthMm: target.canvasWidthMm,
                 canvasHeightMm: target.canvasHeightMm,
             }));
@@ -380,24 +479,26 @@ export function useDrawingState() {
     );
 
     const addPage = useCallback(
-        (paperSize: PaperSize = 'A4', customName?: string) => {
+        (paperSize: PaperSize = 'A4', customName?: string, paperOrientation?: PaperOrientation) => {
             // Save current page history
             pageHistoryRef.current[activePageId] = {
                 undo: [...historyUndoRef.current],
                 redo: [...historyRedoRef.current],
             };
 
+            const orient = paperOrientation || settings.paperOrientation || 'landscape';
             const newId = `page_${Date.now()}`;
             const pageNum = pages.length + 1;
             const defaultName = customName || `図面 ${pageNum} (${paperSize})`;
-            const info = PAPER_PRESETS[paperSize];
+            const dims = getPaperDimensions(paperSize, orient);
 
             const newPage: DrawingPage = {
                 id: newId,
                 name: defaultName,
                 paperSize,
-                canvasWidthMm: info.sheetWidthMm,
-                canvasHeightMm: info.sheetHeightMm,
+                paperOrientation: orient,
+                canvasWidthMm: dims.widthMm,
+                canvasHeightMm: dims.heightMm,
                 cadElements: [],
                 roughStrokes: [],
                 viewport: { panX: 120, panY: 80, zoom: 0.05 },
@@ -424,8 +525,9 @@ export function useDrawingState() {
             setSettings((prev) => ({
                 ...prev,
                 paperSize,
-                canvasWidthMm: info.sheetWidthMm,
-                canvasHeightMm: info.sheetHeightMm,
+                paperOrientation: orient,
+                canvasWidthMm: dims.widthMm,
+                canvasHeightMm: dims.heightMm,
             }));
 
             historyUndoRef.current = [];
@@ -434,7 +536,7 @@ export function useDrawingState() {
             setCanRedo(false);
             setActivePageId(newId);
         },
-        [activePageId, pages, cadElements, roughStrokes, viewport]
+        [activePageId, pages, cadElements, roughStrokes, viewport, settings.paperOrientation]
     );
 
     const removePage = useCallback(
@@ -457,9 +559,11 @@ export function useDrawingState() {
                 setCadElements(nextTarget.cadElements);
                 setRoughStrokes(nextTarget.roughStrokes);
                 setViewport(nextTarget.viewport);
+                const nextOrientation = resolvePageOrientation(nextTarget);
                 setSettings((prev) => ({
                     ...prev,
                     paperSize: nextTarget.paperSize,
+                    paperOrientation: nextOrientation,
                     canvasWidthMm: nextTarget.canvasWidthMm,
                     canvasHeightMm: nextTarget.canvasHeightMm,
                 }));
@@ -483,10 +587,12 @@ export function useDrawingState() {
             const currentRough = activePageId === pageId ? roughStrokes : targetPage.roughStrokes;
 
             const newId = `page_${Date.now()}`;
+            const targetOrientation = resolvePageOrientation(targetPage);
             const duplicatedPage: DrawingPage = {
                 id: newId,
                 name: `${targetPage.name} のコピー`,
                 paperSize: targetPage.paperSize,
+                paperOrientation: targetOrientation,
                 canvasWidthMm: targetPage.canvasWidthMm,
                 canvasHeightMm: targetPage.canvasHeightMm,
                 cadElements: JSON.parse(JSON.stringify(currentCad)),
@@ -514,6 +620,7 @@ export function useDrawingState() {
             setSettings((prev) => ({
                 ...prev,
                 paperSize: duplicatedPage.paperSize,
+                paperOrientation: targetOrientation,
                 canvasWidthMm: duplicatedPage.canvasWidthMm,
                 canvasHeightMm: duplicatedPage.canvasHeightMm,
             }));
@@ -537,12 +644,12 @@ export function useDrawingState() {
 
     const setPaperSize = useCallback(
         (paperSize: PaperSize) => {
-            const info = PAPER_PRESETS[paperSize];
+            const dims = getPaperDimensions(paperSize, settings.paperOrientation);
             setSettings((prev) => ({
                 ...prev,
                 paperSize,
-                canvasWidthMm: info.sheetWidthMm,
-                canvasHeightMm: info.sheetHeightMm,
+                canvasWidthMm: dims.widthMm,
+                canvasHeightMm: dims.heightMm,
             }));
 
             setPages((prev) =>
@@ -558,15 +665,74 @@ export function useDrawingState() {
                             ...p,
                             name: updatedName,
                             paperSize,
-                            canvasWidthMm: info.sheetWidthMm,
-                            canvasHeightMm: info.sheetHeightMm,
+                            paperOrientation: settings.paperOrientation,
+                            canvasWidthMm: dims.widthMm,
+                            canvasHeightMm: dims.heightMm,
                         };
                     }
                     return p;
                 })
             );
         },
-        [activePageId]
+        [activePageId, settings.paperOrientation]
+    );
+
+    const setPaperOrientation = useCallback(
+        (targetOrientation: PaperOrientation) => {
+            const currentOrientation = settings.paperOrientation;
+            if (currentOrientation === targetOrientation) return;
+
+            pushHistory();
+
+            const dims = getPaperDimensions(settings.paperSize, targetOrientation);
+            const transformed = transformContentForOrientation(
+                cadElements,
+                roughStrokes,
+                currentOrientation,
+                targetOrientation,
+                settings.canvasWidthMm,
+                settings.canvasHeightMm,
+                settings.gridModuleMm,
+                settings.subDivisions
+            );
+
+            setCadElements(transformed.cadElements);
+            setRoughStrokes(transformed.roughStrokes);
+
+            setSettings((prev) => ({
+                ...prev,
+                paperOrientation: targetOrientation,
+                canvasWidthMm: dims.widthMm,
+                canvasHeightMm: dims.heightMm,
+            }));
+
+            setPages((prev) =>
+                prev.map((p) =>
+                    p.id === activePageId
+                        ? {
+                              ...p,
+                              paperOrientation: targetOrientation,
+                              canvasWidthMm: dims.widthMm,
+                              canvasHeightMm: dims.heightMm,
+                              cadElements: transformed.cadElements,
+                              roughStrokes: transformed.roughStrokes,
+                          }
+                        : p
+                )
+            );
+        },
+        [
+            activePageId,
+            cadElements,
+            roughStrokes,
+            pushHistory,
+            settings.paperOrientation,
+            settings.paperSize,
+            settings.canvasWidthMm,
+            settings.canvasHeightMm,
+            settings.gridModuleMm,
+            settings.subDivisions,
+        ]
     );
 
     // Pen Preset Selection
@@ -599,24 +765,47 @@ export function useDrawingState() {
     // Full Project Load (compatible with both single-page & multi-page files)
     const loadProject = useCallback((project: DrawingProject) => {
         setProjectTitle(project.title || '読込図面');
-        if (project.settings) setSettings(project.settings);
+        if (project.settings) {
+            const inferredOrient: PaperOrientation =
+                project.settings.paperOrientation ||
+                (project.settings.canvasWidthMm >= project.settings.canvasHeightMm ? 'landscape' : 'portrait');
+            setSettings({
+                ...DEFAULT_SETTINGS,
+                ...project.settings,
+                paperOrientation: inferredOrient,
+            });
+        }
         if (project.layerState) setLayerState(project.layerState);
 
         if (project.pages && project.pages.length > 0) {
-            setPages(project.pages);
-            const activeId = project.activePageId || project.pages[0].id;
+            const normalizedPages = project.pages.map((p) => ({
+                ...p,
+                paperOrientation: resolvePageOrientation(p),
+            }));
+            setPages(normalizedPages);
+            const activeId = project.activePageId || normalizedPages[0].id;
             setActivePageId(activeId);
-            const activePage = project.pages.find((p) => p.id === activeId) || project.pages[0];
+            const activePage = normalizedPages.find((p) => p.id === activeId) || normalizedPages[0];
             setCadElements(activePage.cadElements);
             setRoughStrokes(activePage.roughStrokes);
             setViewport(activePage.viewport);
+            setSettings((prev) => ({
+                ...prev,
+                paperSize: activePage.paperSize,
+                paperOrientation: resolvePageOrientation(activePage),
+                canvasWidthMm: activePage.canvasWidthMm,
+                canvasHeightMm: activePage.canvasHeightMm,
+            }));
         } else {
+            const w = project.settings?.canvasWidthMm || PAPER_PRESETS.A4.sheetWidthMm;
+            const h = project.settings?.canvasHeightMm || PAPER_PRESETS.A4.sheetHeightMm;
             const singlePage: DrawingPage = {
                 id: 'page_1',
                 name: '図面 1',
                 paperSize: project.settings?.paperSize || 'A4',
-                canvasWidthMm: project.settings?.canvasWidthMm || PAPER_PRESETS.A4.sheetWidthMm,
-                canvasHeightMm: project.settings?.canvasHeightMm || PAPER_PRESETS.A4.sheetHeightMm,
+                paperOrientation: project.settings?.paperOrientation || (w >= h ? 'landscape' : 'portrait'),
+                canvasWidthMm: w,
+                canvasHeightMm: h,
                 cadElements: project.cadElements || [],
                 roughStrokes: project.roughStrokes || [],
                 viewport: { panX: 120, panY: 80, zoom: 0.05 },
@@ -680,6 +869,7 @@ export function useDrawingState() {
         duplicatePage,
         renamePage,
         setPaperSize,
+        setPaperOrientation,
 
         // Layers
         activeLayer,
@@ -727,6 +917,7 @@ export function useDrawingState() {
         updateCadElement,
         removeCadElement,
         updateMultipleCadElements,
+        updateMultipleItems,
         removeMultipleItems,
         clearCurrentLayer,
         clearAll,

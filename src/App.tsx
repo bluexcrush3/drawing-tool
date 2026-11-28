@@ -221,7 +221,9 @@ export function App() {
         onDuplicatePage={drawingState.duplicatePage}
         onRenamePage={drawingState.renamePage}
         currentPaperSize={drawingState.settings.paperSize}
+        currentPaperOrientation={drawingState.settings.paperOrientation}
         onSelectPaperSize={drawingState.setPaperSize}
+        onSelectPaperOrientation={drawingState.setPaperOrientation}
       />
 
       {/* Prominent Layer Switcher Bar right below Header */}
@@ -264,8 +266,13 @@ export function App() {
             onRemoveCadElement={drawingState.removeCadElement}
             onUpdateMultipleCadElements={drawingState.updateMultipleCadElements}
             onUpdateMultipleStrokes={drawingState.updateMultipleStrokes}
+            onUpdateMultipleItems={drawingState.updateMultipleItems}
             onRemoveMultipleItems={drawingState.removeMultipleItems}
             onPushHistory={drawingState.pushHistory}
+            canUndo={drawingState.canUndo}
+            canRedo={drawingState.canRedo}
+            onUndo={drawingState.undo}
+            onRedo={drawingState.redo}
             onSelectLayer={drawingState.setActiveLayer}
             onSelectCadTool={drawingState.setActiveCadTool}
             onSelectFixture={drawingState.setActiveFixtureId}
@@ -355,6 +362,8 @@ export function App() {
         setSettings={drawingState.setSettings}
         penPresets={drawingState.penPresets}
         setPenPresets={drawingState.setPenPresets}
+        onSelectPaperSize={drawingState.setPaperSize}
+        onSelectPaperOrientation={drawingState.setPaperOrientation}
       />
 
       {/* CAD File Export Modal */}

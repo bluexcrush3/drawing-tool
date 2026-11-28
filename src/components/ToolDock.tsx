@@ -212,10 +212,10 @@ export const ToolDock: React.FC<ToolDockProps> = ({
                                 <span>選択・移動モード</span>
                             </div>
                             <div style={{ fontSize: '11px', color: 'var(--text-muted)', lineHeight: '1.5' }}>
-                                線や建具をクリックして選択します。<br />
-                                選択した要素をドラッグして移動できます。<br />
-                                画面上のボタンやキーで操作：<br />
+                                線や建具をクリック、または範囲ドラッグで選択します。<br />
+                                選択した要素を移動・回転・削除できます：<br />
                                 • <strong>ドラッグ</strong>: 位置移動<br />
+                                • <strong>上部ハンドル / Rキー</strong>: 回転（-90° / +45° / +90°）<br />
                                 • <strong>Delete / BS</strong>: 削除<br />
                                 • <strong>Esc</strong>: 選択解除
                             </div>

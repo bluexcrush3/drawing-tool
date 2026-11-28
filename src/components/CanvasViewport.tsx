@@ -1,6 +1,7 @@
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import {
     RotateCw,
+    RotateCcw,
     FlipHorizontal,
     Trash2,
     X,
@@ -36,6 +37,16 @@ import {
     boxSelectStrokes,
     type BoxRegion,
 } from '../utils/hitTest';
+import {
+    buildJoinedLineGeometry,
+    LINE_JOIN_MITER_LIMIT,
+    type StyledSegment,
+} from '../utils/lineJoin';
+import {
+    getSelectionWorldBounds,
+    rotateCadElement,
+    rotateHandStroke,
+} from '../utils/transform';
 import { QuickContextMenu } from './QuickContextMenu';
 
 // Helper to hit-test endpoints (p1 / p2) of lines, walls, dimensions, and rects
@@ -90,8 +101,13 @@ interface CanvasViewportProps {
     onRemoveCadElement?: (elementId: string) => void;
     onUpdateMultipleCadElements?: (elements: CADElement[], recordHistory?: boolean) => void;
     onUpdateMultipleStrokes?: (strokes: HandStroke[], recordHistory?: boolean) => void;
+    onUpdateMultipleItems?: (elements: CADElement[], strokes: HandStroke[], recordHistory?: boolean) => void;
     onRemoveMultipleItems?: (cadIds: string[], strokeIds?: string[]) => void;
     onPushHistory?: () => void;
+    canUndo?: boolean;
+    canRedo?: boolean;
+    onUndo?: () => void;
+    onRedo?: () => void;
     // Quick Context Menu callbacks & states
     onSelectLayer?: (layer: LayerType) => void;
     onSelectCadTool?: (tool: CadToolType) => void;
@@ -134,8 +150,13 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     onRemoveCadElement,
     onUpdateMultipleCadElements,
     onUpdateMultipleStrokes,
+    onUpdateMultipleItems,
     onRemoveMultipleItems,
     onPushHistory,
+    canUndo = false,
+    canRedo = false,
+    onUndo,
+    onRedo,
     onSelectLayer,
     onSelectCadTool,
     onSelectFixture,
@@ -166,6 +187,8 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
 
     const [hoveredItem, setHoveredItem] = useState<{ id: string; type: 'cad' | 'stroke' } | null>(null);
     const [hoveredHandle, setHoveredHandle] = useState<'p1' | 'p2' | null>(null);
+    const [hoveredRotateHandle, setHoveredRotateHandle] = useState(false);
+    const [isRotating, setIsRotating] = useState(false);
     const dragHandleTarget = useRef<'p1' | 'p2' | null>(null);
     const dragStartWorld = useRef<Point | null>(null);
     const dragOriginalCad = useRef<CADElement | null>(null);
@@ -173,6 +196,10 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     const dragOriginalCadMap = useRef<Map<string, CADElement>>(new Map());
     const dragOriginalStrokesMap = useRef<Map<string, HandStroke>>(new Map());
     const isDraggingSelected = useRef(false);
+    const isRotatingSelected = useRef(false);
+    const rotatePivotWorld = useRef<Point | null>(null);
+    const rotateStartAngleRad = useRef<number>(0);
+    const rotateCurrentDeg = useRef<number>(0);
 
     // Marquee Box Selection State
     const isMarqueeSelecting = useRef(false);
@@ -185,10 +212,93 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         pos: { x: 0, y: 0 },
     });
 
+    // Helper: get the selected CAD elements and hand strokes
+    const getSelectedEntities = useCallback(() => {
+        const cadIds = new Set(selectedItems.filter((i) => i.type === 'cad').map((i) => i.id));
+        const strokeIds = new Set(selectedItems.filter((i) => i.type === 'stroke').map((i) => i.id));
+        return {
+            selectedCad: cadElements.filter((el) => cadIds.has(el.id)),
+            selectedStrokes: roughStrokes.filter((s) => strokeIds.has(s.id)),
+        };
+    }, [selectedItems, cadElements, roughStrokes]);
+
+    // Helper: compute screen-space position of the interactive rotation handle for current selection
+    const getSelectionRotateHandle = useCallback(() => {
+        if (selectedItems.length === 0) return null;
+        const { selectedCad, selectedStrokes } = getSelectedEntities();
+        // A single room label by itself has no meaningful orientation
+        if (selectedItems.length === 1 && selectedCad.length === 1 && selectedCad[0].type === 'room') {
+            return null;
+        }
+        const bounds = getSelectionWorldBounds(selectedCad, selectedStrokes);
+        if (!bounds) return null;
+
+        const topCenterScr = worldToScreen({ x: bounds.center.x, y: bounds.minY }, viewport);
+        const pivotScr = worldToScreen(bounds.center, viewport);
+        const stemOffset = selectedItems.length > 1 ? 12 : 6;
+        const stemStartScr = { x: topCenterScr.x, y: topCenterScr.y - stemOffset };
+        const handleScr = { x: topCenterScr.x, y: stemStartScr.y - 24 };
+
+        return {
+            handleScr,
+            stemStartScr,
+            pivotWorld: bounds.center,
+            pivotScr,
+        };
+    }, [selectedItems.length, getSelectedEntities, viewport]);
+
+    // Rotate all currently selected items around their combined center by `angleDeg` degrees clockwise
+    const rotateSelectedItems = useCallback(
+        (angleDeg: number) => {
+            if (selectedItems.length === 0) return;
+            const { selectedCad, selectedStrokes } = getSelectedEntities();
+            const bounds = getSelectionWorldBounds(selectedCad, selectedStrokes);
+            if (!bounds) return;
+
+            const pivot = bounds.center;
+            const rotatedCad = selectedCad.map((el) => rotateCadElement(el, pivot, angleDeg));
+            const rotatedStrokes = selectedStrokes.map((s) => rotateHandStroke(s, pivot, angleDeg));
+
+            if (onUpdateMultipleItems) {
+                onUpdateMultipleItems(rotatedCad, rotatedStrokes, true);
+            } else {
+                onPushHistory?.();
+                if (rotatedCad.length > 0) {
+                    if (onUpdateMultipleCadElements) {
+                        onUpdateMultipleCadElements(rotatedCad, false);
+                    } else {
+                        rotatedCad.forEach((el) => onUpdateCadElement?.(el, false));
+                    }
+                }
+                if (rotatedStrokes.length > 0) {
+                    if (onUpdateMultipleStrokes) {
+                        onUpdateMultipleStrokes(rotatedStrokes, false);
+                    } else {
+                        rotatedStrokes.forEach((s) => onUpdateStroke?.(s, false));
+                    }
+                }
+            }
+        },
+        [
+            selectedItems.length,
+            getSelectedEntities,
+            onUpdateMultipleItems,
+            onPushHistory,
+            onUpdateMultipleCadElements,
+            onUpdateCadElement,
+            onUpdateMultipleStrokes,
+            onUpdateStroke,
+        ]
+    );
+
     // Keyboard shortcuts for selection mode (Single & Batch)
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
             if (selectedItems.length === 0) return;
+            const target = e.target as HTMLElement | null;
+            if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+                return;
+            }
             if (e.key === 'Delete' || e.key === 'Backspace') {
                 const cadIds = selectedItems.filter((i) => i.type === 'cad').map((i) => i.id);
                 const strokeIds = selectedItems.filter((i) => i.type === 'stroke').map((i) => i.id);
@@ -201,14 +311,19 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
                 }
                 setSelectedItems([]);
                 setHoveredHandle(null);
+                setHoveredRotateHandle(false);
             } else if (e.key === 'Escape') {
                 setSelectedItems([]);
                 setHoveredHandle(null);
+                setHoveredRotateHandle(false);
+            } else if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                e.preventDefault();
+                rotateSelectedItems(e.shiftKey ? -90 : 90);
             }
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [selectedItems, onRemoveMultipleItems, onRemoveCadElement, onRemoveStroke]);
+    }, [selectedItems, onRemoveMultipleItems, onRemoveCadElement, onRemoveStroke, rotateSelectedItems]);
 
     // Active Drawing references
     const currentStrokePoints = useRef<{ x: number; y: number; pressure?: number }[]>([]);
@@ -386,6 +501,14 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
 
         // Sheet Title Stamp in bottom-right corner of sheet
         const isA3 = settings.paperSize === 'A3';
+        const isPortrait = settings.paperOrientation === 'portrait';
+        const sheetLabel = isA3
+            ? isPortrait
+                ? 'A3 縦 (297×420mm)'
+                : 'A3 横 (420×297mm)'
+            : isPortrait
+                ? 'A4 縦 (210×297mm)'
+                : 'A4 横 (297×210mm)';
         const stampW = Math.max(140, 2600 * viewport.zoom);
         const stampH = Math.max(38, 700 * viewport.zoom);
         const stampX = sheetBottomRight.x - margin - stampW;
@@ -404,7 +527,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         ctx.textAlign = 'left';
         ctx.textBaseline = 'top';
         ctx.fillText(
-            `用紙: ${isA3 ? 'A3 横 (420×297mm)' : 'A4 横 (297×210mm)'}`,
+            `用紙: ${sheetLabel}`,
             stampX + 8,
             stampY + 5
         );
@@ -468,34 +591,35 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
 
         if (!layerState.cadVisible) return;
 
+        const wallSegments: StyledSegment[] = [];
+        const lineSegments: StyledSegment[] = [];
+        const otherElements: CADElement[] = [];
+
         for (const el of cadElements) {
             if (el.type === 'wall') {
-                const p1 = worldToScreen(el.p1, viewport);
-                const p2 = worldToScreen(el.p2, viewport);
-                ctx.save();
-                ctx.strokeStyle = '#0f172a';
-                ctx.lineWidth = Math.max(2, el.thickness * viewport.zoom);
-                ctx.lineCap = 'square';
-                ctx.beginPath();
-                ctx.moveTo(p1.x, p1.y);
-                ctx.lineTo(p2.x, p2.y);
-                ctx.stroke();
-                ctx.restore();
+                wallSegments.push({
+                    p1: el.p1,
+                    p2: el.p2,
+                    width: el.thickness,
+                    color: '#0f172a',
+                    dashed: false,
+                });
             } else if (el.type === 'line') {
-                const p1 = worldToScreen(el.p1, viewport);
-                const p2 = worldToScreen(el.p2, viewport);
-                ctx.save();
-                ctx.strokeStyle = el.color;
-                ctx.lineWidth = Math.max(1, el.width * viewport.zoom);
-                if (el.lineStyle === 'dashed') {
-                    ctx.setLineDash([8, 4]);
-                }
-                ctx.beginPath();
-                ctx.moveTo(p1.x, p1.y);
-                ctx.lineTo(p2.x, p2.y);
-                ctx.stroke();
-                ctx.restore();
-            } else if (el.type === 'rect') {
+                lineSegments.push({
+                    p1: el.p1,
+                    p2: el.p2,
+                    width: el.width,
+                    color: el.color,
+                    dashed: el.lineStyle === 'dashed',
+                });
+            } else {
+                otherElements.push(el);
+            }
+        }
+
+        // Render rects first so filled room boxes stay behind walls/fixtures
+        for (const el of otherElements) {
+            if (el.type === 'rect') {
                 const p1 = worldToScreen(el.p1, viewport);
                 const p2 = worldToScreen(el.p2, viewport);
                 const rx = Math.min(p1.x, p2.x);
@@ -509,9 +633,73 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
                 }
                 ctx.strokeStyle = el.strokeColor || '#0f172a';
                 ctx.lineWidth = Math.max(2, 120 * viewport.zoom);
+                ctx.lineJoin = 'miter';
                 ctx.strokeRect(rx, ry, rw, rh);
                 ctx.restore();
-            } else if (el.type === 'fixture') {
+            }
+        }
+
+        // Helper to draw joined polylines, cross-width corner fills, and Y-junction center dots
+        const renderJoinedSegments = (segments: StyledSegment[], minLineWidthPx: number) => {
+            if (segments.length === 0) return;
+            const { polylines, cornerFills, junctionDots } = buildJoinedLineGeometry(segments);
+
+            for (const poly of polylines) {
+                ctx.save();
+                ctx.strokeStyle = poly.color;
+                ctx.lineWidth = Math.max(minLineWidthPx, poly.width * viewport.zoom);
+                ctx.lineCap = 'butt';
+                ctx.lineJoin = 'miter';
+                ctx.miterLimit = LINE_JOIN_MITER_LIMIT;
+                if (poly.dashed) {
+                    ctx.setLineDash([8, 4]);
+                }
+                ctx.beginPath();
+                const p0 = worldToScreen(poly.points[0], viewport);
+                ctx.moveTo(p0.x, p0.y);
+                for (let i = 1; i < poly.points.length; i++) {
+                    const pt = worldToScreen(poly.points[i], viewport);
+                    ctx.lineTo(pt.x, pt.y);
+                }
+                if (poly.closed) {
+                    ctx.closePath();
+                }
+                ctx.stroke();
+                ctx.restore();
+            }
+
+            for (const fill of cornerFills) {
+                if (fill.points.length < 3) continue;
+                ctx.save();
+                ctx.fillStyle = fill.color;
+                ctx.beginPath();
+                const p0 = worldToScreen(fill.points[0], viewport);
+                ctx.moveTo(p0.x, p0.y);
+                for (let i = 1; i < fill.points.length; i++) {
+                    const pt = worldToScreen(fill.points[i], viewport);
+                    ctx.lineTo(pt.x, pt.y);
+                }
+                ctx.closePath();
+                ctx.fill();
+                ctx.restore();
+            }
+
+            for (const dot of junctionDots) {
+                const center = worldToScreen(dot.center, viewport);
+                ctx.save();
+                ctx.fillStyle = dot.color;
+                ctx.beginPath();
+                ctx.arc(center.x, center.y, Math.max(minLineWidthPx * 0.45, dot.radius * viewport.zoom), 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        };
+
+        renderJoinedSegments(wallSegments, 2);
+        renderJoinedSegments(lineSegments, 1);
+
+        for (const el of otherElements) {
+            if (el.type === 'fixture') {
                 const def = FIXTURE_LIBRARY.find((f) => f.id === el.fixtureId);
                 if (def) {
                     const center = worldToScreen(el.position, viewport);
@@ -970,17 +1158,93 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
                 ctx.lineWidth = 1.5;
                 ctx.strokeRect(bx, by, bw, bh);
 
-                // Badge at top of multi-select box
-                const badge = `📐 ${selectedItems.length}個の要素を選択中 (ドラッグで一括移動)`;
+                // Badge at bottom of multi-select box (leaving top clear for the rotation handle)
+                const badge = `📐 ${selectedItems.length}個の要素を選択中 (ドラッグで移動 / 上部ハンドルで回転)`;
                 ctx.font = 'bold 11px sans-serif';
                 const tw = ctx.measureText(badge).width;
                 ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
                 ctx.setLineDash([]);
-                ctx.fillRect(bx + bw / 2 - tw / 2 - 8, by - 24, tw + 16, 20);
+                ctx.fillRect(bx + bw / 2 - tw / 2 - 8, by + bh + 6, tw + 16, 20);
                 ctx.fillStyle = '#38bdf8';
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
-                ctx.fillText(badge, bx + bw / 2, by - 14);
+                ctx.fillText(badge, bx + bw / 2, by + bh + 16);
+            }
+
+            // Interactive Rotation Handle above selection (single or multi)
+            if (activeCadTool === 'select') {
+                const rotInfo = getSelectionRotateHandle();
+                if (rotInfo) {
+                    const isRotActive = hoveredRotateHandle || isRotatingSelected.current;
+                    const { handleScr, stemStartScr, pivotScr } = rotInfo;
+
+                    // Stem line
+                    ctx.setLineDash([3, 3]);
+                    ctx.strokeStyle = isRotActive ? '#f59e0b' : '#38bdf8';
+                    ctx.lineWidth = 1.5;
+                    ctx.beginPath();
+                    ctx.moveTo(stemStartScr.x, stemStartScr.y);
+                    ctx.lineTo(handleScr.x, handleScr.y);
+                    ctx.stroke();
+
+                    // Handle circle
+                    const r = isRotActive ? 11 : 9;
+                    ctx.setLineDash([]);
+                    ctx.beginPath();
+                    ctx.arc(handleScr.x, handleScr.y, r, 0, Math.PI * 2);
+                    ctx.fillStyle = isRotActive ? '#f59e0b' : '#0284c7';
+                    ctx.fill();
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+
+                    // Small circular arrow arc inside handle
+                    ctx.beginPath();
+                    ctx.arc(handleScr.x, handleScr.y, 4.5, -Math.PI * 0.75, Math.PI * 0.65);
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.lineWidth = 1.6;
+                    ctx.stroke();
+
+                    // Active rotation feedback: pivot crosshair, guide line & angle badge
+                    if (isRotatingSelected.current) {
+                        const deg = rotateCurrentDeg.current;
+                        const curScr = worldToScreen(cursorWorld, viewport);
+
+                        // Pivot marker
+                        ctx.beginPath();
+                        ctx.arc(pivotScr.x, pivotScr.y, 5, 0, Math.PI * 2);
+                        ctx.fillStyle = '#f59e0b';
+                        ctx.fill();
+                        ctx.strokeStyle = '#ffffff';
+                        ctx.lineWidth = 1.5;
+                        ctx.stroke();
+
+                        // Guide line from pivot to pointer
+                        ctx.setLineDash([4, 4]);
+                        ctx.strokeStyle = 'rgba(245, 158, 11, 0.85)';
+                        ctx.lineWidth = 1.5;
+                        ctx.beginPath();
+                        ctx.moveTo(pivotScr.x, pivotScr.y);
+                        ctx.lineTo(curScr.x, curScr.y);
+                        ctx.stroke();
+
+                        // Live angle badge
+                        const sign = deg > 0 ? '+' : '';
+                        const angleText = `↻ ${sign}${deg}°`;
+                        ctx.setLineDash([]);
+                        ctx.font = 'bold 12px sans-serif';
+                        const tw = ctx.measureText(angleText).width;
+                        ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+                        ctx.fillRect(pivotScr.x - tw / 2 - 8, pivotScr.y + 14, tw + 16, 22);
+                        ctx.strokeStyle = '#f59e0b';
+                        ctx.lineWidth = 1;
+                        ctx.strokeRect(pivotScr.x - tw / 2 - 8, pivotScr.y + 14, tw + 16, 22);
+                        ctx.fillStyle = '#fcd34d';
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        ctx.fillText(angleText, pivotScr.x, pivotScr.y + 25);
+                    }
+                }
             }
 
             ctx.restore();
@@ -1157,6 +1421,8 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         selectedItems,
         hoveredItem,
         hoveredHandle,
+        hoveredRotateHandle,
+        getSelectionRotateHandle,
         cadElements,
         roughStrokes,
     ]);
@@ -1177,8 +1443,13 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         setSelectedItems([]);
         setHoveredItem(null);
         setHoveredHandle(null);
+        setHoveredRotateHandle(false);
+        setIsRotating(false);
         dragHandleTarget.current = null;
         isDraggingSelected.current = false;
+        isRotatingSelected.current = false;
+        rotatePivotWorld.current = null;
+        rotateCurrentDeg.current = 0;
         dragOriginalCadMap.current.clear();
         dragOriginalStrokesMap.current.clear();
         isMarqueeSelecting.current = false;
@@ -1201,31 +1472,43 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         startCadPoint.current = null;
         currentStrokePoints.current = [];
         isPanning.current = false;
-        if (isDraggingSelected.current) {
-            // Restore original positions if batch dragging was interrupted
-            if (dragOriginalCadMap.current.size > 0) {
-                const originals = Array.from(dragOriginalCadMap.current.values());
-                if (onUpdateMultipleCadElements) {
-                    onUpdateMultipleCadElements(originals, false);
+        if (isDraggingSelected.current || isRotatingSelected.current) {
+            // Restore original positions/rotations if interrupted
+            if (dragOriginalCadMap.current.size > 0 || dragOriginalStrokesMap.current.size > 0) {
+                const origCad = Array.from(dragOriginalCadMap.current.values());
+                const origStrokes = Array.from(dragOriginalStrokesMap.current.values());
+                if (onUpdateMultipleItems) {
+                    onUpdateMultipleItems(origCad, origStrokes, false);
                 } else {
-                    originals.forEach((orig) => onUpdateCadElement?.(orig, false));
+                    if (origCad.length > 0) {
+                        if (onUpdateMultipleCadElements) {
+                            onUpdateMultipleCadElements(origCad, false);
+                        } else {
+                            origCad.forEach((orig) => onUpdateCadElement?.(orig, false));
+                        }
+                    }
+                    if (origStrokes.length > 0) {
+                        if (onUpdateMultipleStrokes) {
+                            onUpdateMultipleStrokes(origStrokes, false);
+                        } else {
+                            origStrokes.forEach((orig) => onUpdateStroke?.(orig, false));
+                        }
+                    }
                 }
-            } else if (selectedItem?.type === 'cad' && dragOriginalCad.current) {
-                onUpdateCadElement?.(dragOriginalCad.current, false);
-            }
-
-            if (dragOriginalStrokesMap.current.size > 0) {
-                const originals = Array.from(dragOriginalStrokesMap.current.values());
-                if (onUpdateMultipleStrokes) {
-                    onUpdateMultipleStrokes(originals, false);
-                } else {
-                    originals.forEach((orig) => onUpdateStroke?.(orig, false));
+            } else {
+                if (selectedItem?.type === 'cad' && dragOriginalCad.current) {
+                    onUpdateCadElement?.(dragOriginalCad.current, false);
                 }
-            } else if (selectedItem?.type === 'stroke' && dragOriginalStroke.current) {
-                onUpdateStroke?.(dragOriginalStroke.current, false);
+                if (selectedItem?.type === 'stroke' && dragOriginalStroke.current) {
+                    onUpdateStroke?.(dragOriginalStroke.current, false);
+                }
             }
 
             isDraggingSelected.current = false;
+            isRotatingSelected.current = false;
+            setIsRotating(false);
+            rotatePivotWorld.current = null;
+            rotateCurrentDeg.current = 0;
             dragStartWorld.current = null;
             dragOriginalCad.current = null;
             dragOriginalStroke.current = null;
@@ -1239,7 +1522,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         setIsInteracting(false);
         activeDrawingPointerId.current = null;
         renderOverlay();
-    }, [selectedItem, onUpdateCadElement, onUpdateStroke, onUpdateMultipleCadElements, onUpdateMultipleStrokes, renderOverlay]);
+    }, [selectedItem, onUpdateCadElement, onUpdateStroke, onUpdateMultipleCadElements, onUpdateMultipleStrokes, onUpdateMultipleItems, renderOverlay]);
 
     // Pointer Event Handlers
     const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1318,6 +1601,36 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         // CAD Select & Move Mode (Only active in CAD layer)
         if (activeLayer === 'cad' && activeCadTool === 'select') {
             const worldClickPt = screenToWorld(screenPt, viewport);
+
+            // 0. Check interactive rotation handle first (single or multi selection)
+            if (selectedItems.length > 0) {
+                const rotInfo = getSelectionRotateHandle();
+                if (
+                    rotInfo &&
+                    Math.hypot(screenPt.x - rotInfo.handleScr.x, screenPt.y - rotInfo.handleScr.y) <= 22
+                ) {
+                    dragOriginalCadMap.current.clear();
+                    dragOriginalStrokesMap.current.clear();
+                    const { selectedCad, selectedStrokes } = getSelectedEntities();
+                    selectedCad.forEach((el) =>
+                        dragOriginalCadMap.current.set(el.id, JSON.parse(JSON.stringify(el)))
+                    );
+                    selectedStrokes.forEach((s) =>
+                        dragOriginalStrokesMap.current.set(s.id, JSON.parse(JSON.stringify(s)))
+                    );
+                    rotatePivotWorld.current = rotInfo.pivotWorld;
+                    rotateStartAngleRad.current = Math.atan2(
+                        worldClickPt.y - rotInfo.pivotWorld.y,
+                        worldClickPt.x - rotInfo.pivotWorld.x
+                    );
+                    rotateCurrentDeg.current = 0;
+                    isRotatingSelected.current = true;
+                    setIsRotating(true);
+                    setIsInteracting(true);
+                    onPushHistory?.();
+                    return;
+                }
+            }
 
             // 1. If only 1 element is currently selected, check if user clicked its endpoint handles (p1 / p2)
             if (selectedItems.length === 1 && selectedItems[0].type === 'cad') {
@@ -1499,6 +1812,50 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
                 return;
             }
 
+            // 1.5. Interactive rotation handle drag updating
+            if (isRotatingSelected.current && rotatePivotWorld.current) {
+                const pivot = rotatePivotWorld.current;
+                const curAngleRad = Math.atan2(currentWorld.y - pivot.y, currentWorld.x - pivot.x);
+                let rawDeg = ((curAngleRad - rotateStartAngleRad.current) * 180) / Math.PI;
+                // Normalize to (-180, 180]
+                rawDeg = ((((rawDeg + 180) % 360) + 360) % 360) - 180;
+                const finalDeg =
+                    settings.snapEnabled || e.shiftKey
+                        ? Math.round(rawDeg / 15) * 15
+                        : Math.round(rawDeg);
+                rotateCurrentDeg.current = finalDeg;
+
+                const rotatedCad: CADElement[] = [];
+                for (const orig of dragOriginalCadMap.current.values()) {
+                    rotatedCad.push(rotateCadElement(orig, pivot, finalDeg));
+                }
+                const rotatedStrokes: HandStroke[] = [];
+                for (const orig of dragOriginalStrokesMap.current.values()) {
+                    rotatedStrokes.push(rotateHandStroke(orig, pivot, finalDeg));
+                }
+
+                if (onUpdateMultipleItems) {
+                    onUpdateMultipleItems(rotatedCad, rotatedStrokes, false);
+                } else {
+                    if (rotatedCad.length > 0) {
+                        if (onUpdateMultipleCadElements) {
+                            onUpdateMultipleCadElements(rotatedCad, false);
+                        } else {
+                            rotatedCad.forEach((el) => onUpdateCadElement?.(el, false));
+                        }
+                    }
+                    if (rotatedStrokes.length > 0) {
+                        if (onUpdateMultipleStrokes) {
+                            onUpdateMultipleStrokes(rotatedStrokes, false);
+                        } else {
+                            rotatedStrokes.forEach((s) => onUpdateStroke?.(s, false));
+                        }
+                    }
+                }
+                renderOverlay();
+                return;
+            }
+
             // 2. Dragging element(s) or endpoint handle
             if (isDraggingSelected.current && dragStartWorld.current) {
                 // Endpoint resize drag (single element length change)
@@ -1633,9 +1990,16 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
                     }
                 }
             } else {
-                // Hover hit-testing: endpoints first (only if single selection), then elements
+                // Hover hit-testing: rotation handle, endpoints (if single selection), then elements
+                const rotInfo = getSelectionRotateHandle();
+                const isOverRotate = Boolean(
+                    rotInfo &&
+                        Math.hypot(screenPt.x - rotInfo.handleScr.x, screenPt.y - rotInfo.handleScr.y) <= 20
+                );
+                setHoveredRotateHandle(isOverRotate);
+
                 let hitH: 'p1' | 'p2' | null = null;
-                if (selectedItems.length === 1 && selectedItems[0].type === 'cad') {
+                if (!isOverRotate && selectedItems.length === 1 && selectedItems[0].type === 'cad') {
                     const currentSelectedCad = cadElements.find((el) => el.id === selectedItems[0].id);
                     if (currentSelectedCad) {
                         hitH = getHitHandle(screenPt, currentSelectedCad, viewport, 20);
@@ -1721,6 +2085,19 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
             }
             marqueeStartWorld.current = null;
             marqueeCurrentWorld.current = null;
+            setIsInteracting(false);
+            renderOverlay();
+            return;
+        }
+
+        // Release interactive rotation in select mode
+        if (isRotatingSelected.current) {
+            isRotatingSelected.current = false;
+            setIsRotating(false);
+            rotatePivotWorld.current = null;
+            rotateCurrentDeg.current = 0;
+            dragOriginalCadMap.current.clear();
+            dragOriginalStrokesMap.current.clear();
             setIsInteracting(false);
             renderOverlay();
             return;
@@ -2012,11 +2389,15 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
                         : activeCadTool === 'pan'
                             ? 'grab'
                             : activeCadTool === 'select'
-                                ? hoveredHandle
-                                    ? 'crosshair'
-                                    : hoveredItem
-                                        ? 'move'
-                                        : 'default'
+                                ? isRotating
+                                    ? 'grabbing'
+                                    : hoveredRotateHandle
+                                        ? 'grab'
+                                        : hoveredHandle
+                                            ? 'crosshair'
+                                            : hoveredItem
+                                                ? 'move'
+                                                : 'default'
                                 : 'crosshair',
             }}
         >
@@ -2045,6 +2426,39 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
                         <span className="sel-type-tag">複数選択</span>
                         <span className="sel-name">{selectedItems.length}個の要素</span>
                     </div>
+                    <button
+                        className="sel-tool-btn rotate"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            rotateSelectedItems(-90);
+                        }}
+                        title="左に90°回転 (Shift+R)"
+                    >
+                        <RotateCcw size={13} />
+                        <span>-90°</span>
+                    </button>
+                    <button
+                        className="sel-tool-btn rotate"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            rotateSelectedItems(45);
+                        }}
+                        title="右に45°回転"
+                    >
+                        <RotateCw size={13} />
+                        <span>+45°</span>
+                    </button>
+                    <button
+                        className="sel-tool-btn rotate"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            rotateSelectedItems(90);
+                        }}
+                        title="右に90°回転 (Rキー)"
+                    >
+                        <RotateCw size={13} />
+                        <span>+90°</span>
+                    </button>
                     <button
                         className="sel-tool-btn danger"
                         onClick={(e) => {
@@ -2089,8 +2503,8 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
                     onClick={(e) => e.stopPropagation()}
                     style={{
                         position: 'absolute',
-                        left: `${Math.max(120, Math.min(window.innerWidth - 180, selectedInfo.screenPos.x))}px`,
-                        top: `${Math.max(20, selectedInfo.screenPos.y - 48)}px`,
+                        left: `${Math.max(160, Math.min(window.innerWidth - 200, selectedInfo.screenPos.x))}px`,
+                        top: `${Math.max(16, selectedInfo.screenPos.y - 78)}px`,
                         transform: 'translateX(-50%)',
                         zIndex: 60,
                     }}
@@ -2099,37 +2513,60 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
                         <span className="sel-type-tag">選択中</span>
                         <span className="sel-name">{selectedInfo.name}</span>
                     </div>
-                    {selectedInfo.isFixture && (
+                    {(selectedItem.type === 'stroke' ||
+                        (selectedItem.type === 'cad' &&
+                            (selectedInfo.element as CADElement).type !== 'room')) && (
                         <>
                             <button
-                                className="sel-tool-btn"
+                                className="sel-tool-btn rotate"
                                 onClick={(e) => {
                                     e.stopPropagation();
-                                    const fix = cadElements.find((el) => el.id === selectedItem.id) as FixtureElement;
-                                    if (fix && onUpdateCadElement) {
-                                        onUpdateCadElement({ ...fix, rotation: (fix.rotation + 90) % 360 }, true);
-                                    }
+                                    rotateSelectedItems(-90);
                                 }}
-                                title="90°回転"
+                                title="左に90°回転 (Shift+R)"
                             >
-                                <RotateCw size={13} />
-                                <span>回転</span>
+                                <RotateCcw size={13} />
+                                <span>-90°</span>
                             </button>
                             <button
-                                className="sel-tool-btn"
+                                className="sel-tool-btn rotate"
                                 onClick={(e) => {
                                     e.stopPropagation();
-                                    const fix = cadElements.find((el) => el.id === selectedItem.id) as FixtureElement;
-                                    if (fix && onUpdateCadElement) {
-                                        onUpdateCadElement({ ...fix, flipH: !fix.flipH }, true);
-                                    }
+                                    rotateSelectedItems(45);
                                 }}
-                                title="左右反転"
+                                title="右に45°回転"
                             >
-                                <FlipHorizontal size={13} />
-                                <span>反転</span>
+                                <RotateCw size={13} />
+                                <span>+45°</span>
+                            </button>
+                            <button
+                                className="sel-tool-btn rotate"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    rotateSelectedItems(90);
+                                }}
+                                title="右に90°回転 (Rキー)"
+                            >
+                                <RotateCw size={13} />
+                                <span>+90°</span>
                             </button>
                         </>
+                    )}
+                    {selectedInfo.isFixture && (
+                        <button
+                            className="sel-tool-btn"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                const fix = cadElements.find((el) => el.id === selectedItem.id) as FixtureElement;
+                                if (fix && onUpdateCadElement) {
+                                    onUpdateCadElement({ ...fix, flipH: !fix.flipH }, true);
+                                }
+                            }}
+                            title="左右反転"
+                        >
+                            <FlipHorizontal size={13} />
+                            <span>反転</span>
+                        </button>
                     )}
                     <button
                         className="sel-tool-btn danger"
@@ -2167,6 +2604,10 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
                 isOpen={contextMenuState.isOpen}
                 position={contextMenuState.pos}
                 onClose={handleCloseContextMenu}
+                canUndo={canUndo}
+                canRedo={canRedo}
+                onUndo={() => onUndo?.()}
+                onRedo={() => onRedo?.()}
                 activeLayer={activeLayer}
                 onSelectLayer={(l) => {
                     onSelectLayer?.(l);

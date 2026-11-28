@@ -1,5 +1,10 @@
 import type { CADElement, HandStroke, Settings } from '../types/drawing';
 import { FIXTURE_LIBRARY } from '../constants/fixtureLibrary';
+import {
+    buildJoinedLineGeometry,
+    LINE_JOIN_MITER_LIMIT,
+    type StyledSegment,
+} from './lineJoin';
 
 export interface ImageExportOptions {
     includeCad: boolean;
@@ -78,40 +83,106 @@ export async function exportToPNG(
 
     // 2. CAD Accurate Layer
     if (options.includeCad) {
+        const wallSegments: StyledSegment[] = [];
+        const lineSegments: StyledSegment[] = [];
+        const otherElements: CADElement[] = [];
+
         for (const el of cadElements) {
             if (el.type === 'wall') {
-                ctx.strokeStyle = '#0f172a';
-                ctx.lineWidth = el.thickness;
-                ctx.lineCap = 'square';
-                ctx.beginPath();
-                ctx.moveTo(el.p1.x, el.p1.y);
-                ctx.lineTo(el.p2.x, el.p2.y);
-                ctx.stroke();
+                wallSegments.push({
+                    p1: el.p1,
+                    p2: el.p2,
+                    width: el.thickness,
+                    color: '#0f172a',
+                    dashed: false,
+                });
             } else if (el.type === 'line') {
-                ctx.save();
-                ctx.strokeStyle = el.color;
-                ctx.lineWidth = el.width;
-                if (el.lineStyle === 'dashed') {
-                    ctx.setLineDash([100, 50]);
-                }
-                ctx.beginPath();
-                ctx.moveTo(el.p1.x, el.p1.y);
-                ctx.lineTo(el.p2.x, el.p2.y);
-                ctx.stroke();
-                ctx.restore();
-            } else if (el.type === 'rect') {
+                lineSegments.push({
+                    p1: el.p1,
+                    p2: el.p2,
+                    width: el.width,
+                    color: el.color,
+                    dashed: el.lineStyle === 'dashed',
+                });
+            } else {
+                otherElements.push(el);
+            }
+        }
+
+        for (const el of otherElements) {
+            if (el.type === 'rect') {
                 const rx = Math.min(el.p1.x, el.p2.x);
                 const ry = Math.min(el.p1.y, el.p2.y);
                 const rw = Math.abs(el.p2.x - el.p1.x);
                 const rh = Math.abs(el.p2.y - el.p1.y);
+                ctx.save();
                 if (el.filled) {
                     ctx.fillStyle = el.fillColor || '#f8fafc';
                     ctx.fillRect(rx, ry, rw, rh);
                 }
                 ctx.strokeStyle = el.strokeColor || '#0f172a';
                 ctx.lineWidth = 120;
+                ctx.lineJoin = 'miter';
                 ctx.strokeRect(rx, ry, rw, rh);
-            } else if (el.type === 'fixture') {
+                ctx.restore();
+            }
+        }
+
+        const drawJoinedSegments = (segments: StyledSegment[]) => {
+            if (segments.length === 0) return;
+            const { polylines, cornerFills, junctionDots } = buildJoinedLineGeometry(segments);
+
+            for (const poly of polylines) {
+                ctx.save();
+                ctx.strokeStyle = poly.color;
+                ctx.lineWidth = poly.width;
+                ctx.lineCap = 'butt';
+                ctx.lineJoin = 'miter';
+                ctx.miterLimit = LINE_JOIN_MITER_LIMIT;
+                if (poly.dashed) {
+                    ctx.setLineDash([100, 50]);
+                }
+                ctx.beginPath();
+                ctx.moveTo(poly.points[0].x, poly.points[0].y);
+                for (let i = 1; i < poly.points.length; i++) {
+                    ctx.lineTo(poly.points[i].x, poly.points[i].y);
+                }
+                if (poly.closed) {
+                    ctx.closePath();
+                }
+                ctx.stroke();
+                ctx.restore();
+            }
+
+            for (const fill of cornerFills) {
+                if (fill.points.length < 3) continue;
+                ctx.save();
+                ctx.fillStyle = fill.color;
+                ctx.beginPath();
+                ctx.moveTo(fill.points[0].x, fill.points[0].y);
+                for (let i = 1; i < fill.points.length; i++) {
+                    ctx.lineTo(fill.points[i].x, fill.points[i].y);
+                }
+                ctx.closePath();
+                ctx.fill();
+                ctx.restore();
+            }
+
+            for (const dot of junctionDots) {
+                ctx.save();
+                ctx.fillStyle = dot.color;
+                ctx.beginPath();
+                ctx.arc(dot.center.x, dot.center.y, dot.radius, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        };
+
+        drawJoinedSegments(wallSegments);
+        drawJoinedSegments(lineSegments);
+
+        for (const el of otherElements) {
+            if (el.type === 'fixture') {
                 const def = FIXTURE_LIBRARY.find((f) => f.id === el.fixtureId);
                 if (def) {
                     ctx.save();

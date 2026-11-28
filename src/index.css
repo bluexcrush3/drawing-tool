@@ -1760,6 +1760,18 @@ body,
   transform: translateY(-1px);
 }
 
+.sel-tool-btn.rotate {
+  background: rgba(14, 165, 233, 0.18);
+  border-color: rgba(56, 189, 248, 0.35);
+  color: #bae6fd;
+}
+
+.sel-tool-btn.rotate:hover {
+  background: rgba(14, 165, 233, 0.34);
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #ffffff;
+}
+
 .sel-tool-btn.danger {
   background: rgba(239, 68, 68, 0.2);
   border-color: rgba(239, 68, 68, 0.4);
@@ -1804,8 +1816,11 @@ body,
 }
 
 .quick-menu-card {
-  width: 370px;
-  max-width: 92vw;
+  width: 380px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  overflow-x: hidden;
   background: rgba(15, 23, 42, 0.94);
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
@@ -1815,8 +1830,14 @@ body,
   padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   color: var(--text-main);
+  box-sizing: border-box;
+}
+
+.quick-menu-body {
+  min-width: 0;
+  width: 100%;
   box-sizing: border-box;
 }
 
@@ -1825,6 +1846,7 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding-bottom: 4px;
 }
 
@@ -1832,6 +1854,7 @@ body,
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
 }
 
 .quick-menu-icon-badge {
@@ -1842,6 +1865,7 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   color: #ffffff;
   box-shadow: 0 4px 12px rgba(6, 182, 212, 0.35);
 }
@@ -1861,6 +1885,7 @@ body,
 .quick-menu-close-btn {
   width: 36px;
   height: 36px;
+  flex-shrink: 0;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.06);
@@ -1878,18 +1903,71 @@ body,
   transform: scale(1.06);
 }
 
+/* Quick History Bar (Undo / Redo) */
+.quick-history-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
+}
+
+.quick-history-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: rgba(30, 41, 59, 0.9);
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.quick-history-btn:hover:not(:disabled) {
+  background: rgba(14, 165, 233, 0.26);
+  border-color: #38bdf8;
+  color: #ffffff;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(14, 165, 233, 0.28);
+}
+
+.quick-history-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.quick-history-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+  border-color: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  color: #64748b;
+}
+
 /* Layer Twin Pills (Very high clickability for Stylus) */
 .quick-layer-pill-container {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
 }
 
 .quick-layer-pill {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 9px 10px;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
   min-height: 54px;
   border-radius: 14px;
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -1908,8 +1986,8 @@ body,
 }
 
 .quick-layer-pill .pill-icon-box {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   border-radius: 8px;
   display: flex;
   align-items: center;
@@ -1948,16 +2026,20 @@ body,
   gap: 2px;
   flex: 1;
   min-width: 0;
+  overflow: hidden;
 }
 
 .pill-title {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
   line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pill-hint {
-  font-size: 10px;
+  font-size: 9.5px;
   color: #94a3b8;
   white-space: nowrap;
   overflow: hidden;
@@ -1986,7 +2068,8 @@ body,
 
 .subtab-btn {
   flex: 1;
-  padding: 8px 12px;
+  min-width: 0;
+  padding: 8px 10px;
   min-height: 38px;
   border: none;
   border-radius: 9px;
@@ -2000,6 +2083,7 @@ body,
   align-items: center;
   justify-content: center;
   gap: 6px;
+  white-space: nowrap;
 }
 
 .subtab-btn:hover {
@@ -2015,15 +2099,20 @@ body,
 /* Large Tactile CAD Tool Tiles (Stylus Friendly) */
 .quick-tile-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
+  width: 100%;
 }
 
 .quick-tile {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
+  gap: 10px;
+  padding: 10px;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
   min-height: 56px;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -2095,17 +2184,26 @@ body,
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .tile-title {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
   line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tile-desc {
   font-size: 10px;
   color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Fixtures Panel */
@@ -2113,16 +2211,20 @@ body,
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
 }
 
 .quick-fixture-ops-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
   padding: 6px 10px;
   background: rgba(0, 0, 0, 0.2);
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.06);
+  box-sizing: border-box;
 }
 
 .ops-label {
@@ -2166,15 +2268,20 @@ body,
 
 .quick-fixtures-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
+  width: 100%;
 }
 
 .fixture-quick-card {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 8px 4px;
+  padding: 8px 6px;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.08);
   background: rgba(255, 255, 255, 0.03);
@@ -2221,6 +2328,10 @@ body,
   font-weight: 600;
   text-align: center;
   line-height: 1.2;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .fixture-check-badge {
@@ -2256,16 +2367,21 @@ body,
 /* Hand Tools Section (Rough Mode) */
 .quick-hand-tools-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
   margin-bottom: 12px;
+  width: 100%;
 }
 
 .quick-hand-btn {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 14px;
+  padding: 10px 12px;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
   min-height: 48px;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -2311,6 +2427,9 @@ body,
   align-items: center;
   gap: 12px;
   padding: 8px 12px;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
   min-height: 42px;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -2343,11 +2462,15 @@ body,
   align-items: center;
   gap: 8px;
   flex: 1;
+  min-width: 0;
 }
 
 .preset-name {
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .preset-badge {
@@ -2356,16 +2479,19 @@ body,
   background: rgba(255, 255, 255, 0.08);
   padding: 2px 6px;
   border-radius: 4px;
+  flex-shrink: 0;
 }
 
 .preset-check {
   color: #38bdf8;
+  flex-shrink: 0;
 }
 
 .quick-colors-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 4px 0;
 }
@@ -2373,6 +2499,7 @@ body,
 .quick-color-bubble {
   width: 40px;
   height: 40px;
+  flex-shrink: 0;
   border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.2);
   cursor: pointer;
@@ -2654,4 +2781,25 @@ body,
   background: #2563eb;
   color: #ffffff;
   box-shadow: 0 1px 4px rgba(37, 99, 235, 0.4);
+}
+
+.paper-toggle-pill.orientation-pill .size-btn {
+  padding: 3px 9px;
+}
+
+.orient-icon {
+  display: inline-block;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.orient-icon.orient-landscape {
+  width: 13px;
+  height: 9px;
+}
+
+.orient-icon.orient-portrait {
+  width: 9px;
+  height: 13px;
 }

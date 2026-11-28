@@ -1,5 +1,10 @@
 import type { CADElement, HandStroke, Settings } from '../types/drawing';
 import { FIXTURE_LIBRARY } from '../constants/fixtureLibrary';
+import {
+    buildJoinedLineGeometry,
+    LINE_JOIN_MITER_LIMIT,
+    type StyledSegment,
+} from './lineJoin';
 
 export interface SVGExportOptions {
     includeCad: boolean;
@@ -53,19 +58,70 @@ export function generateSVG(
     if (options.includeCad && cadElements.length > 0) {
         svg += `  <!-- CAD ACCURATE LAYER -->\n  <g id="layer-cad">\n`;
 
+        const wallSegments: StyledSegment[] = [];
+        const lineSegments: StyledSegment[] = [];
+        const otherElements: CADElement[] = [];
+
         for (const el of cadElements) {
             if (el.type === 'wall') {
-                svg += `    <line x1="${el.p1.x}" y1="${el.p1.y}" x2="${el.p2.x}" y2="${el.p2.y}" stroke="#0f172a" stroke-width="${el.thickness}" stroke-linecap="square" />\n`;
+                wallSegments.push({
+                    p1: el.p1,
+                    p2: el.p2,
+                    width: el.thickness,
+                    color: '#0f172a',
+                    dashed: false,
+                });
             } else if (el.type === 'line') {
-                const dash = el.lineStyle === 'dashed' ? 'stroke-dasharray="100,50"' : '';
-                svg += `    <line x1="${el.p1.x}" y1="${el.p1.y}" x2="${el.p2.x}" y2="${el.p2.y}" stroke="${el.color}" stroke-width="${el.width}" ${dash} stroke-linecap="round" />\n`;
-            } else if (el.type === 'rect') {
+                lineSegments.push({
+                    p1: el.p1,
+                    p2: el.p2,
+                    width: el.width,
+                    color: el.color,
+                    dashed: el.lineStyle === 'dashed',
+                });
+            } else {
+                otherElements.push(el);
+            }
+        }
+
+        for (const el of otherElements) {
+            if (el.type === 'rect') {
                 const rx = Math.min(el.p1.x, el.p2.x);
                 const ry = Math.min(el.p1.y, el.p2.y);
                 const rw = Math.abs(el.p2.x - el.p1.x);
                 const rh = Math.abs(el.p2.y - el.p1.y);
-                svg += `    <rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" fill="${el.filled ? el.fillColor || '#f8fafc' : 'none'}" stroke="${el.strokeColor || '#0f172a'}" stroke-width="120" />\n`;
-            } else if (el.type === 'fixture') {
+                svg += `    <rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" fill="${el.filled ? el.fillColor || '#f8fafc' : 'none'}" stroke="${el.strokeColor || '#0f172a'}" stroke-width="120" stroke-linejoin="miter" />\n`;
+            }
+        }
+
+        const emitJoinedSegmentsSvg = (segments: StyledSegment[]) => {
+            if (segments.length === 0) return;
+            const { polylines, cornerFills, junctionDots } = buildJoinedLineGeometry(segments);
+
+            for (const poly of polylines) {
+                const d =
+                    poly.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ') +
+                    (poly.closed ? ' Z' : '');
+                const dash = poly.dashed ? 'stroke-dasharray="100,50" ' : '';
+                svg += `    <path d="${d}" fill="none" stroke="${poly.color}" stroke-width="${poly.width}" ${dash}stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="${LINE_JOIN_MITER_LIMIT}" />\n`;
+            }
+
+            for (const fill of cornerFills) {
+                if (fill.points.length < 3) continue;
+                const pts = fill.points.map((p) => `${p.x},${p.y}`).join(' ');
+                svg += `    <polygon points="${pts}" fill="${fill.color}" />\n`;
+            }
+
+            for (const dot of junctionDots) {
+                svg += `    <circle cx="${dot.center.x}" cy="${dot.center.y}" r="${dot.radius}" fill="${dot.color}" />\n`;
+            }
+        };
+
+        emitJoinedSegmentsSvg(wallSegments);
+        emitJoinedSegmentsSvg(lineSegments);
+
+        for (const el of otherElements) {
+            if (el.type === 'fixture') {
                 const def = FIXTURE_LIBRARY.find((f) => f.id === el.fixtureId);
                 if (def) {
                     const fx = el.flipH ? -1 : 1;
