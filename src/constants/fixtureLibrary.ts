@@ -76,7 +76,7 @@ export const FIXTURE_LIBRARY: FixtureDefinition[] = [
             // Base line
             { type: 'line', p1: { x: -0.5, y: 0 }, p2: { x: 0.5, y: 0 }, dashed: true },
             // Main door leaf (left ~67% width)
-            { type: 'line', p1: { x: -0.5, y: 0 }, p2: { x: -0.5, y: 0.67 } },
+            { type: 'line', p1: { x: -0.5, y: 0 }, p2: { x: -0.5, y: 1.0 } },
             // Main arc
             {
                 type: 'arc',
@@ -86,7 +86,7 @@ export const FIXTURE_LIBRARY: FixtureDefinition[] = [
                 endAngle: Math.PI / 2,
             },
             // Sub door leaf (right ~33% width)
-            { type: 'line', p1: { x: 0.5, y: 0 }, p2: { x: 0.5, y: 0.33 } },
+            { type: 'line', p1: { x: 0.5, y: 0 }, p2: { x: 0.5, y: 0.5 } },
             // Sub arc
             {
                 type: 'arc',
@@ -110,10 +110,10 @@ export const FIXTURE_LIBRARY: FixtureDefinition[] = [
         geometry: [
             { type: 'line', p1: { x: -0.5, y: 0 }, p2: { x: 0.5, y: 0 }, dashed: true },
             // Left leaf & arc
-            { type: 'line', p1: { x: -0.5, y: 0 }, p2: { x: -0.5, y: 0.5 } },
+            { type: 'line', p1: { x: -0.5, y: 0 }, p2: { x: -0.5, y: 1.0 } },
             { type: 'arc', center: { x: -0.5, y: 0 }, radius: 0.5, startAngle: 0, endAngle: Math.PI / 2 },
             // Right leaf & arc
-            { type: 'line', p1: { x: 0.5, y: 0 }, p2: { x: 0.5, y: 0.5 } },
+            { type: 'line', p1: { x: 0.5, y: 0 }, p2: { x: 0.5, y: 1.0 } },
             { type: 'arc', center: { x: 0.5, y: 0 }, radius: 0.5, startAngle: Math.PI / 2, endAngle: Math.PI },
             // Jambs
             { type: 'rect', rect: { x: -0.52, y: -0.06, w: 0.04, h: 0.12 }, filled: true },
